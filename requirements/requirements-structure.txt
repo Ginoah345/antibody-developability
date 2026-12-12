@@ -1,6 +1,0 @@
--r requirements.txt
-ImmuneBuilder==1.2
-biopython==1.86
-anarci==2026.2.13.2
-openmm==8.6.1
-pdbfixer==1.12.0

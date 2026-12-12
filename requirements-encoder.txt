@@ -1,5 +1,5 @@
 -r requirements.txt
-# 官方仓库的 0.1.1 版本提交，模型代码与 LoRA 层路径按此提交核对。
+torch==2.14.1
 ablang2 @ git+https://github.com/oxpig/AbLang2.git@586af3083c32b5fb2f0a1c855f2ad4f1cad15ec3
 einops==0.8.2
 rotary-embedding-torch==0.9.2
