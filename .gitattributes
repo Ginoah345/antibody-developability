@@ -1,0 +1,8 @@
+# Hashes are checked across Colab and local checkouts.
+* text=auto eol=lf
+*.pdf binary
+*.png binary
+*.py text eol=lf
+*.txt text eol=lf
+*.json text eol=lf
+*.md text eol=lf

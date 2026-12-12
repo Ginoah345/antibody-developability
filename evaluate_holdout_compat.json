@@ -1,0 +1,14 @@
+{
+  "original_sha256": [
+    "f7f6a33ee4dd7002941b3e8a7df2e6570d69b7f03c3cad674af4f18dc963d3f9",
+    "a075a5e61add6fbcf3c95de904f265cf6cc0f19a536bed19b10a257307c7a592"
+  ],
+  "corrected_sha256": [
+    "35bb1fec8444d7378aa40f726e6cf4ecea8c185343d1319133484a0a1fbca21b",
+    "de37cf573f5fdb1fa8391038a99b5a1be8678ac261b4bd5324a097fabfb22223"
+  ],
+  "data_layout_sha256": [
+    "2170c898116adb9931dd5842d43fa8f191671a785a941da7f5dfbbded4286cad",
+    "37e849e5f1ba4c5eed0e295c70a6b00bf8b69e41581a966fb6d92ef025c6f965"
+  ]
+}
