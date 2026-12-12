@@ -1,0 +1,11 @@
+# 与公开的 Colab CPU/GPU 环境清单对齐。
+numpy==2.4.6
+pandas==2.2.3
+scipy==1.16.3
+scikit-learn==1.6.1
+joblib==1.6.0
+threadpoolctl==3.8.0
+python-dateutil==2.9.0.post0
+pytz==2025.2
+tzdata==2026.6
+six==1.17.0
