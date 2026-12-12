@@ -23,3 +23,9 @@ validation/
 *.safetensors
 .env
 .env.*
+
+# Aggregate manuscript tables only
+!paper/assay_scores.csv
+!paper/paired_differences.csv
+!paper/fold_scores.csv
+!paper/coverage.csv

@@ -19,6 +19,25 @@ HIC is hydrophobic interaction chromatography retention time. Tm2 is the second 
 
 For HIC, four GDPa1 folds favored banded ridge. The GDPa3 point estimate favored structure alone. The paired 95% bootstrap interval for the difference was [−0.253, 0.074]. GDPa3 had been examined previously, so these comparisons are exploratory. The paper also reports a nested LoRA search, three-seed ensembles, feature ablations and a comparison of two structure predictors.
 
+## Cross-version results
+
+The revised paper restores four GDPa3 controls from the original analysis. The HIC point estimates were highest for structure only (0.453), followed by aligned one-hot (0.379), banded ridge (0.371) and PCA64 plus structure (0.366). Banded minus one-hot was −0.008 with a paired 95% interval of [−0.235, 0.209]. None of the evaluated methods beat the structural HIC point estimate on GDPa3. The intervals do not establish a unique winner. All eight Tm2 estimates were negative with intervals spanning zero.
+
+| Aggregate file | Contents |
+|---|---|
+| [Assay scores](paper/assay_scores.csv) | 97 combinations of endpoint, model and seed setting. GDPa1 mean Spearman and MAE, plus GDPa3 scores and pointwise intervals when available |
+| [Fold scores](paper/fold_scores.csv) | All 485 outer-fold results, including negative differences visible by matching on fold |
+| [Paired differences](paper/paired_differences.csv) | 20 contrasts. Differences are first minus second, computed from unrounded correlations on shared rows |
+| [Coverage](paper/coverage.csv) | All available predictions versus the common complete cases for each of the six original baselines |
+
+### Reading the tables
+
+- `n` in the assay file counts eligible development records. `test_n` counts shared GDPa3 records. `test_source` identifies the original run (V1), follow-up (V2), matching runs (V1+V2) or an unscored combination. Missing scores are blank. The two versions share the same evaluation panel.
+- `three_d`, `banded`, `equal_exact` and `frozen_3d` denote structure only, separate penalties, shared penalty with a dual solve and shared penalty with an iterative solver. `onehot`, `frozen` and `frozen_seq` use aligned indicators, frozen embeddings and embeddings plus eight chain statistics. `late` combines predictions. PCA names give the retained dimension and the optional structural block.
+- In the score files, seed −1 is a single pipeline and −2 averages predictions across three seeds before ranking. Positive seeds identify individual fits. `v1_lora` is the original single fit. `head` and `lora` are the matched head and fixed adapter. `nested` is tuned LoRA, named `tuned_ensemble` in contrasts for the three-seed average. `expanded` is the wider seed-11 search. The original and tuned fits differ in both training and aggregation.
+- The `igg1_` controls evaluate a smaller IgG1 subset. Compare them within that subset. Feature dropouts, permutations, seed fits and the widened search are diagnostics. They do not provide independent validation.
+- The intervals use 10,000 paired row resamples per endpoint, conditional on fitted models. No multiplicity adjustment was applied. Contrast origins describe when each comparison was introduced. V1 roles refer to the original study. All GDPa3 findings in the follow-up are exploratory, including the post hoc one-hot comparisons.
+
 ## Quick start
 
 Use Python 3.13 in a fresh environment. Run from the directory containing this README.
@@ -50,4 +69,4 @@ The optional encoder environment is specified in [requirements-encoder.txt](requ
 - [Ginkgo benchmark at the study revision](https://github.com/ginkgobioworks/abdev-benchmark/tree/cc6d3b69afc92695445695345399d9c91b0d14a4) provides the GDPa1 development table and predefined folds.
 - [GDPa3 release](https://huggingface.co/datasets/ginkgo-datapoints/GDPa3/blob/2e873f825fd9b589227136f52c54ede6643c082c/GDPa3_20260209.csv) is subject to the provider's access terms.
 
-This is a model-focused release. Recreating the study also requires the source panels, the original inclusion masks, structure predictions and experiment orchestration. Dataset files, individual predictions, weights, cloud launchers and private archives are excluded.
+This is a model-focused release. Recreating the study also requires the source panels, the original inclusion masks, structure predictions and experiment orchestration. Raw dataset files, individual predictions, weights, cloud launchers and private archives are excluded.
