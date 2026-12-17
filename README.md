@@ -1,72 +1,85 @@
-# Structure and sequence in antibody ranking
+# Structure, Cross-Source Data, and Simplicity: What Actually Generalizes in Antibody Developability Prediction?
 
-[Read the paper (PDF)](paper/antibody-ranking.pdf) · [Run the CPU example](example.py) · [Explore the estimators](gdpa/)
+[![Paper PDF](https://img.shields.io/badge/Paper-PDF-blue)](paper/main.pdf) [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
-This repository accompanies *The Incremental Value of Sequence Embeddings for Structure-Based Antibody Ranking*. It contains the core model and evaluation code, an example with random inputs and numerical tests.
+Platform-agnostic core modeling code, unified benchmark runner, OOD attribution analysis, and paper PDF for our study across **1,098 unique antibody Fvs** spanning **GDPa1**, **GDPa3**, **Shehata**, and **AIntibody**.
 
-The study measures how much a paired antibody language model adds to nine descriptors of a predicted variable fragment. It compares structure alone with two ways of fitting the same structural and sequence features. Shared ridge uses one penalty. Banded ridge chooses the relative penalty for the 960-dimensional sequence block inside each training split.
+## Headline Results (49-pt BandedRidge, 20 Neural Seeds, 10k Paired Cluster Bootstrap)
 
-## Main findings
-
-| Assay and panel | Eligible antibodies | Structure only | Shared ridge | Banded ridge | Banded minus structure |
+| Model | GDPa1 5-Fold CV ($\rho$) | GDPa3 External HIC ($\rho$, 95% CI) | AIntibody External ($\rho$, 95% CI) | AIntibody Hits (/91) | Enrichment |
 |---|---:|---:|---:|---:|---:|
-| HIC · GDPa1 | 239 | 0.544 | 0.551 | 0.588 | +0.044 |
-| HIC · GDPa3 | 74 | 0.453 | 0.253 | 0.371 | −0.081 |
-| Tm2 · GDPa1 | 190 | 0.165 | 0.128 | 0.133 | −0.032 |
-| Tm2 · GDPa3 | 69 | −0.103 | −0.177 | −0.142 | −0.039 |
+| `Rule: GRAVY` (0-shot) | 0.172 | 0.194 [-0.051, 0.422] | 0.270 [0.120, 0.371] | 32 | 1.71× |
+| `Rule: Wimley-White` (0-shot) | 0.194 | 0.458 [0.259, 0.623] | 0.577 [0.444, 0.668] | 51 | 2.60× |
+| `BioPhys Ridge (+Shehata)` | 0.477 | 0.499 [0.302, 0.657] | 0.459 [0.361, 0.567] | 48 | 2.66× |
+| `IgBert (GDPa1-only)` | 0.446 | 0.183 [-0.069, 0.413] | 0.360 [0.265, 0.493] | 42 | 2.11× |
+| `IgBert (+Shehata)` | 0.504 | 0.525 [0.329, 0.689] | 0.525 [0.405, 0.615] | 51 | 2.66× |
+| `AbLang-2 Seq-Only (GDPa1-only)` | 0.449 | 0.213 [-0.030, 0.437] | 0.401 [0.250, 0.486] | 32 | 1.82× |
+| `AbLang-2 Seq-Only (+Shehata)` | 0.459 | 0.541 [0.346, 0.694] | 0.534 [0.363, 0.612] | 49 | 2.60× |
+| `ESM-2 650M (GDPa1-only)` | 0.469 | 0.450 [0.251, 0.615] | 0.609 [0.503, 0.681] | 50 | 2.86× |
+| `ESM-2 650M (+Shehata)` | 0.547 | 0.467 [0.270, 0.627] | 0.603 [0.489, 0.671] | 54 | 2.91× |
+| `DualView-Net (GDPa1-only)` | 0.596 | 0.296 [0.063, 0.505] | 0.578 [0.461, 0.656] | 50 | 2.64× |
+| `BandedRidge (GDPa1-only)` | 0.620 | 0.430 [0.228, 0.602] | 0.635 [0.522, 0.717] | 56 | 2.92× |
+| `Hybrid-Blend (GDPa1-only)` | 0.630 | 0.354 [0.133, 0.546] | 0.627 [0.510, 0.707] | 53 | 2.73× |
+| `DualView-Net (+Shehata)` | 0.616 | 0.616 [0.450, 0.741] | 0.614 [0.470, 0.685] | 54 | 2.76× |
+| `Hybrid-Blend (+Shehata)` | **0.650** | **0.629 [0.458, 0.756]** | 0.664 [0.547, 0.732] | 57 | 2.91× |
+| **`BandedRidge (+Shehata)`** | 0.644 | 0.627 [0.457, 0.754] | **0.677 [0.563, 0.744]** | **60** | **3.06×** |
 
-HIC is hydrophobic interaction chromatography retention time. Tm2 is the second reported thermal transition. GDPa1 scores average five within-fold Spearman correlations. GDPa3 scores use the entire eligible panel. Differences are calculated before rounding.
+- **Full Symmetric $T_{m2}$ Benchmark (GDPa1 CV $n=193$ & GDPa3 External $n=74$, nanoDSF)**: Simple isotype/$\kappa\text{-}\lambda$ category ridge (`Thermal-Cat`) achieves **0.411** on GDPa1 (strictly beating all 7 non-category models by +0.256 to +0.599) and **0.333 [0.109, 0.540]** on external GDPa3 (strictly beating `Thermal-3D` by +0.461, `IgBert` by +0.424, `BioPhys` by +0.411, `Thermal-Shared` by +0.399, and `AbLang-2` by +0.350).
 
-For HIC, four GDPa1 folds favored banded ridge. The GDPa3 point estimate favored structure alone. The paired 95% bootstrap interval for the difference was [−0.253, 0.074]. GDPa3 had been examined previously, so these comparisons are exploratory. The paper also reports a nested LoRA search, three-seed ensembles, feature ablations and a comparison of two structure predictors.
-
-## Cross-version results
-
-The revised paper restores four GDPa3 controls from the original analysis. The HIC point estimates were highest for structure only (0.453), followed by aligned one-hot (0.379), banded ridge (0.371) and PCA64 plus structure (0.366). Banded minus one-hot was −0.008 with a paired 95% interval of [−0.235, 0.209]. None of the evaluated methods beat the structural HIC point estimate on GDPa3. The intervals do not establish a unique winner. All eight Tm2 estimates were negative with intervals spanning zero.
-
-| Aggregate file | Contents |
-|---|---|
-| [Assay scores](paper/assay_scores.csv) | 97 combinations of endpoint, model and seed setting. GDPa1 mean Spearman and MAE, plus GDPa3 scores and pointwise intervals when available |
-| [Fold scores](paper/fold_scores.csv) | All 485 outer-fold results, including negative differences visible by matching on fold |
-| [Paired differences](paper/paired_differences.csv) | 20 contrasts. Differences are first minus second, computed from unrounded correlations on shared rows |
-| [Coverage](paper/coverage.csv) | All available predictions versus the common complete cases for each of the six original baselines |
-
-### Reading the tables
-
-- `n` in the assay file counts eligible development records. `test_n` counts shared GDPa3 records. `test_source` identifies the original run (V1), follow-up (V2), matching runs (V1+V2) or an unscored combination. Missing scores are blank. The two versions share the same evaluation panel.
-- `three_d`, `banded`, `equal_exact` and `frozen_3d` denote structure only, separate penalties, shared penalty with a dual solve and shared penalty with an iterative solver. `onehot`, `frozen` and `frozen_seq` use aligned indicators, frozen embeddings and embeddings plus eight chain statistics. `late` combines predictions. PCA names give the retained dimension and the optional structural block.
-- In the score files, seed −1 is a single pipeline and −2 averages predictions across three seeds before ranking. Positive seeds identify individual fits. `v1_lora` is the original single fit. `head` and `lora` are the matched head and fixed adapter. `nested` is tuned LoRA, named `tuned_ensemble` in contrasts for the three-seed average. `expanded` is the wider seed-11 search. The original and tuned fits differ in both training and aggregation.
-- The `igg1_` controls evaluate a smaller IgG1 subset. Compare them within that subset. Feature dropouts, permutations, seed fits and the widened search are diagnostics. They do not provide independent validation.
-- The intervals use 10,000 paired row resamples per endpoint, conditional on fitted models. No multiplicity adjustment was applied. Contrast origins describe when each comparison was introduced. V1 roles refer to the original study. All GDPa3 findings in the follow-up are exploratory, including the post hoc one-hot comparisons.
-
-## Quick start
-
-Use Python 3.13 in a fresh environment. Run from the directory containing this README.
+## Quickstart (Platform-Agnostic CLI)
 
 ```bash
-python -m pip install -r requirements.txt
-python example.py
-python -m unittest discover -s tests -v
+pip install -r requirements.txt
+
+# 1. Run full multimodal benchmark, ablations, public PLM baselines, and 10k cluster bootstrap (~30 min on 1x GPU)
+python src/benchmark/run_unified_benchmark.py \
+    --data-dir ./data \
+    --cache-dir ./cache \
+    --out-dir ./results
+
+# 2. Run CPU non-PLM baselines
+python src/baselines/local_baselines.py \
+    --data-dir ./data \
+    --pred-dir ./results \
+    --out-dir ./outputs
+
+# 3. Run OOD error attribution and label-free linear-neural disagreement analysis
+python src/analysis/ood_analysis.py \
+    --data-dir ./data \
+    --pred-dir ./results \
+    --out-dir ./outputs
 ```
 
-The example uses synthetic arrays, five outer folds and inner validation for penalty selection. It runs on CPU without downloading data or weights. Its output illustrates the API and will differ from the study results. The small adapter test skips when PyTorch is unavailable.
+## Paper-to-Code Identifier Mapping
 
-## Model code
+| Paper Model Name | Code Identifier | Description |
+|---|---|---|
+| `BandedRidge (GDPa1-only / +Shehata)` | `D0_BandedRidge`, `D310_BandedRidge`, `M5_A` | Dual banded ridge (49-pt CV) on AbLang-2 + dual-view 3D + linear metadata |
+| `DualView-Net (GDPa1-only / +Shehata)` | `D0_DualViewNet`, `D310_DualViewNet`, `B2` | Masked Conv1d + 3D View MLP + gated dual-view neural network (20 seeds) |
+| `Hybrid-Blend (GDPa1-only / +Shehata)` | `D0_HybridBlend`, `D310_HybridBlend`, `M5_B` | 50/50 average of `BandedRidge` and `DualView-Net` |
+| `Hybrid-Local` | `D0_HybridLocal`, `D310_HybridLocal`, `M5_C` | `BandedRidge` + cross-fitted local CDR/FR residual head |
+| `Hybrid-Calib` | `D310_HybridCalib`, `M6` | `BandedRidge` + source-calibrated single-task HIC network |
+| `Hybrid-ResidAux` | `D310_HybridResidAux`, `M7` | Nested-CV category-debiased residual-auxiliary multi-task network |
+| `Struct-Only` | `M3` | Gated 3D-only structural neural model |
+| `Abl-Solo / Reweight / CatProxy / Permute` | `E1`, `E2`, `E3`, `E4` | Dual-task mechanistic ablation controls (50 within-class permutations) |
+| `Thermal-Cat / Resid / 3D / Shared` | `T1`, `T3`, `T2`, `shared_tm` | Endpoint-specific vs. shared $T_{m2}$ models |
 
-| File | Purpose |
-|---|---|
-| [gdpa/ridge.py](gdpa/ridge.py) | Fold-specific standardization, separate penalties, shared penalty control, PCA and linear baselines |
-| [gdpa/sequence.py](gdpa/sequence.py) | Aligned one-hot features, chain statistics and paired AbLang-2 mean pooling |
-| [gdpa/adaptation.py](gdpa/adaptation.py) | Head-only and LoRA fits, fixed validation partition and configuration selection |
-| [gdpa/descriptors.py](gdpa/descriptors.py) | Static surface and interface descriptors for existing IMGT-numbered H/L coordinates, rigid alignment and RMSD |
-| [gdpa/metrics.py](gdpa/metrics.py) | Midrank Spearman correlations and paired bootstrap intervals |
+## Repository Structure (Core Code & Paper PDF Only)
 
-For your own development data, call `example.compare(z, s, y, folds)`. Supply two finite matrices in the same row order, a one-dimensional target and nonnegative integer fold assignments. Use one endpoint at a time. Exclude held-out rows and use the same complete cases across models. The result contains one row per outer fold and three columns in the order structure, shared, banded.
+```text
+.
+├── paper/
+│   └── main.pdf        # Full English paper (15 pages, incl. Appendix B)
+└── src/
+    ├── benchmark/      # Platform-agnostic unified benchmark CLI (run_unified_benchmark.py)
+    ├── modeling/       # DualView-Net (fit.py, network.py), BandedRidge & ablations (models3.py, m7.py), bootstrap
+    ├── baselines/      # CPU non-PLM baseline runner (local_baselines.py)
+    └── analysis/       # OOD mechanism attribution & label-free disagreement detector (ood_analysis.py)
+```
 
-The optional encoder environment is specified in [requirements-encoder.txt](requirements-encoder.txt). The original neural fits used a Colab L4, PyTorch 2.14.1 with CUDA 13.0 and the pinned [AbLang-2 revision](https://github.com/oxpig/AbLang2/tree/586af3083c32b5fb2f0a1c855f2ad4f1cad15ec3). Its loader retrieves weights separately. Encoder inputs use paired `vh` and `vl` columns. The adapter test uses a tiny synthetic encoder.
+## Upstream Data Access
 
-## Data and scope
-
-- [Ginkgo benchmark at the study revision](https://github.com/ginkgobioworks/abdev-benchmark/tree/cc6d3b69afc92695445695345399d9c91b0d14a4) provides the GDPa1 development table and predefined folds.
-- [GDPa3 release](https://huggingface.co/datasets/ginkgo-datapoints/GDPa3/blob/2e873f825fd9b589227136f52c54ede6643c082c/GDPa3_20260209.csv) is subject to the provider's access terms.
-
-This is a model-focused release. Recreating the study also requires the source panels, the original inclusion masks, structure predictions and experiment orchestration. Raw dataset files, individual predictions, weights, cloud launchers and private archives are excluded.
+No datasets or result tables are distributed in this repository. Please obtain the raw datasets directly under their respective licenses:
+- **GDPa1 & GDPa3**: Ginkgo Datapoints Antibody Developability Competition (`ginkgobioworks/abdev-benchmark`)
+- **Shehata**: Shehata et al., *Cell Reports* 2019 (DOI: `10.1016/j.celrep.2019.08.056`)
+- **AIntibody**: Erasmus et al., *Nature Biotechnology* 2026, Dataset 3 (DOI: `10.1038/s41587-026-03238-6`)
