@@ -6,7 +6,7 @@ import torch
 from torch.nn import functional as F
 from sklearn.linear_model import Ridge
 import fit,network as net,residual as rr
-from run_stage import check
+from features import check
 
 ENDS=('hic','tm2')
 SEEDS=rr.SEEDS

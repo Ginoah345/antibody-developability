@@ -7,7 +7,7 @@ from sklearn.linear_model import Ridge
 from sklearn.preprocessing import StandardScaler
 from sklearn.decomposition import PCA
 import fit
-from run_stage import check
+from features import check
 
 END=('hic','tm2')
 SEEDS=(11,29,47,71,97)

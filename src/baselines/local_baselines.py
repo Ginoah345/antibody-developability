@@ -1,6 +1,6 @@
-"""Same-protocol public non-PLM baselines on GDPa1 (5-fold CV) and AIntibody (n=443/438).
+"""Historical TF-IDF/RidgeCV sensitivity analysis. Use benchmark/revision.py for nested CV.
 
-CPU-only same-protocol non-PLM baselines. Uses exact training sets (GDPa1 246 + Shehata 310 near==0),
+CPU-only non-PLM baselines. Uses exact training sets (GDPa1 246 + Shehata 310 near==0),
 exact official 5-fold split, equal source weighting on D310, source-wise training-only
 z-scoring, and exact Phase 3 paired cluster-bootstrap evaluation (10,000 reps).
 Accepts standard --data-dir, --pred-dir, and --out-dir CLI arguments.
@@ -126,6 +126,8 @@ def evaluate_table(t: pd.DataFrame, y: str, external: bool, contrasts: list, rep
         for m in models:
             allstats[m] = {}
             for k in blocks[0][m]:
+                if k == "mae" and m.startswith("Rule_"):
+                    continue
                 vals = np.asarray([b[m][k] for b in blocks])
                 v = (np.sum if k in ("hits", "seats") else np.mean)(vals, axis=0)
                 allstats[m][k] = v
@@ -136,7 +138,7 @@ def evaluate_table(t: pd.DataFrame, y: str, external: bool, contrasts: list, rep
             if a not in models or b not in models:
                 continue
             for k, v in allstats[a].items():
-                if k == "seats":
+                if k == "seats" or k not in allstats[b]:
                     continue
                 dv = v - allstats[b][k]
                 diff.append(dict(eval_set="external" if external else "gdpa1_cv", subset=subset,
@@ -326,7 +328,7 @@ def main():
     all_diff.to_csv(OUT / "local_baselines_contrasts.csv", index=False)
 
     # Print concise summary table (rho & hits)
-    print("=== SAME-PROTOCOL PUBLIC NON-PLM BASELINES (SPEARMAN RHO) ===")
+    print("=== HISTORICAL TF-IDF SENSITIVITY ANALYSIS ===")
     s_gd = gd_scores[(gd_scores["subset"] == "all") & (gd_scores["metric"] == "rho")].set_index("model")
     s_ig = gd_scores[(gd_scores["subset"] == "IgG1") & (gd_scores["metric"] == "rho")].set_index("model")
     s_ex = ext_scores[(ext_scores["subset"] == "unique_bucket") & (ext_scores["metric"] == "rho")].set_index("model")

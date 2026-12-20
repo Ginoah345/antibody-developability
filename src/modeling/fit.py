@@ -5,8 +5,8 @@ import torch
 from torch import nn
 from torch.nn import functional as F
 
-import features
-from run_stage import OUT, ENDPOINTS, check, deadline, dump, read, digest
+from features import check
+ENDPOINTS = ("hic", "tm2")
 
 CORE = ("B2", "M0_A", "M0_B", "M1", "M2", "M3")
 CONTROLS = ("seq", "constant", "shuffle", "M1_penalty", "no_rank", "no_meta", "within_iso", "single")
@@ -199,94 +199,3 @@ def score(y, pred):
     if ok.sum() < 2 or not np.ptp(pred[ok]) or not np.ptp(y[ok]):
         return -1.   # selection only, undefined scores are flagged separately in evaluation
     return float(spearmanr(y[ok], pred[ok]).statistic)
-
-
-def tune(data, fold, f, name, reference, task=None):
-    grid = []
-    for w in WIDTHS:
-        scores = []
-        for inner in range(5):
-            if f == inner:
-                continue
-            deadline()
-            tr = np.flatnonzero((fold != f) & (fold != inner))
-            va = np.flatnonzero(fold == inner)
-            pred, _ = train_once(data, tr, va, name, w, 11, EPOCHS, task)
-            scores.append([score(data["y"][va, t], pred[:, 0, t]) for t in range(2)])
-        grid.append(dict(width=w, rho=np.mean(scores, axis=0).tolist(), folds=scores))
-    # Define B2 first by HIC, using smaller width for differences below .01.
-    eligible = [p for p in grid if reference is None or task is not None or p["rho"][1] >= reference - .03]
-    candidates = eligible or grid
-    target = task or 0
-    best = max(x["rho"][target] for x in candidates)
-    choice = min((x for x in candidates if best - x["rho"][target] < .01), key=lambda x: x["width"])
-    return dict(choice=choice, grid=grid, tm2_guard_failed=not eligible)
-
-
-def fit_fold(data, fold, f, name, directory, pilot):
-    target = directory / f"{name}_{f}.json"
-    tr, te = np.flatnonzero(fold != f), np.flatnonzero(fold == f)
-    if target.exists():
-        check(read(target)["test"] == te.tolist(), "Fold receipt mismatch")
-        return
-    before = time.monotonic()
-    ref = None
-    if not pilot and name != "B2":
-        ref = read(OUT / "train" / f"B2_{f}.json")["tuning"][0]["choice"]["rho"][1]
-    tasks = (0, 1) if name == "single" else (None,)
-    tuning = [dict(choice=dict(width=8)) if pilot else tune(data, fold, f, name, ref, task) for task in tasks]
-    seeds = (11,) if pilot else SEEDS if name in ("B2", "M1", "M3") else SEEDS[:3]
-    outputs = []
-    for seed in seeds:
-        result = np.empty((len(te), 4, 2))
-        details = []
-        for task, spec in zip(tasks, tuning):
-            deadline()
-            pred, info = train_once(data, tr, te, name, spec["choice"]["width"], seed,
-                                    5 if pilot else EPOCHS, task)
-            if task is None:
-                result[:] = pred
-            else:
-                result[:, :, task] = pred[:, :, task]
-            details.append(info)
-        outputs.append(dict(seed=seed, scores=result.tolist(), info=details))
-    dump(target, dict(name=name, fold=f, test=te.tolist(), tuning=tuning, predictions=outputs,
-                      seconds=time.monotonic() - before))
-    print(name, "fold", f, "seeds", len(outputs), "seconds", round(time.monotonic()-before, 1), flush=True)
-
-
-def run(stage, frame):
-    import evaluate
-    torch.set_num_threads(2)
-    pilot = stage == "v3_pilot"
-    if pilot:
-        frame = frame[frame.pilot].reset_index(drop=True)
-    folder = OUT / stage.removeprefix("v3_")
-    df = frame.reset_index(drop=True)
-    loaded = features.load(df)
-    if stage == "v3_baselines":
-        evaluate.baselines(df, loaded[0].reshape(len(df), -1))
-        return
-    if stage == "v3_train":
-        check((OUT / "baselines/oof.csv").exists(), "Complete v3_baselines first")
-    if stage == "v3_controls":
-        check((OUT / "train/pass.json").exists(), "Complete v3_train first")
-    data = arrays(df, loaded)
-    check(data["support"].all(1).mean() >= .90, "Fewer than 90% usable pairs. Check structural failures.")
-    df["views"] = data["support"].sum(1)
-    methods = CONTROLS if stage == "v3_controls" else CORE
-    file = folder / "features.json"
-    import hashlib
-    signature = {k: hashlib.sha256(v.tobytes()).hexdigest() for k, v in data.items()}
-    if file.exists():
-        check(read(file) == signature, "Features changed, cannot resume")
-    if stage == "v3_controls":
-        check(read(OUT / "train/features.json") == signature, "Controls require same inputs")
-    dump(file, signature)
-    for name in methods:
-        for f in range(5):
-            deadline()
-            fit_fold(data, df.fold.to_numpy(), f, name, folder, pilot)
-    oof = evaluate.flatten(df, folder, methods)
-    check(len(oof) == len(df) * len(methods) and np.isfinite(oof[list(ENDPOINTS)].to_numpy()).all(), "Incomplete OOF")
-    dump(folder / "pass.json", dict(methods=list(methods), n=len(df), pilot=pilot, oof_sha256=digest(folder/"oof.csv")))

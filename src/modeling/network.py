@@ -3,7 +3,7 @@ import numpy as np
 import torch
 from torch import nn
 import fit
-from run_stage import check
+from features import check
 
 MODES = ['B2','B2_pool','B2_early','M1','M2','M3','M3_open','local','fixed75',
          'constant','shuffle','M4','joint_local','joint_M4','single']

@@ -1,7 +1,7 @@
 """Platform-agnostic benchmark runner for antibody developability prediction.
 
 Evaluates all linear, deep multimodal, ablation, capacity-sweep, and public baseline models
-under a single leakage-free protocol:
+under a retrospective evaluation protocol:
   - 49-point inner-CV BandedRidge grid
   - 20-seed DualView-Net / Hybrid-Blend / ablation ensembles
   - 50 within-class Tm2 permutations
@@ -30,7 +30,7 @@ import pandas as pd
 import torch
 from scipy.stats import spearmanr
 from sklearn.ensemble import GradientBoostingRegressor
-from sklearn.feature_extraction.text import CountVectorizer
+from protocol import groups_for_fold, nested_ridge, permutation_test, guard, fingerprint
 from sklearn.linear_model import Ridge
 from sklearn.preprocessing import StandardScaler
 
@@ -58,17 +58,7 @@ BOOT_REPS = 10000
 OUT = Path("results")
 CKPT = OUT / "ckpt"
 
-KD = {
-    "I": 4.5, "V": 4.2, "L": 3.8, "F": 2.8, "C": 2.5, "M": 1.9, "A": 1.8,
-    "G": -0.4, "T": -0.7, "S": -0.8, "W": -0.9, "Y": -1.3, "P": -1.6,
-    "H": -3.2, "E": -3.5, "Q": -3.5, "D": -3.5, "N": -3.5, "K": -3.9, "R": -4.5,
-}
-WW = {
-    "W": 1.85, "F": 1.13, "Y": 0.94, "L": 0.56, "I": 0.31, "C": 0.24, "M": 0.23,
-    "V": -0.07, "P": -0.45, "T": -0.14, "S": -0.13, "A": -0.17, "G": -0.01,
-    "N": -0.42, "Q": -0.58, "H": -0.96, "K": -0.99, "R": -0.81, "D": -1.23, "E": -2.02,
-}
-
+from biophysics import biophys_vector
 
 def parse_args():
     ap = argparse.ArgumentParser(description="Run unified antibody developability benchmark.")
@@ -141,6 +131,10 @@ def load_all_cached_data(data_dir: Path, cache_dir: Path):
     d_full["_width"] = d_dev["res"].shape[3]
     src_full = np.r_[src_dev, np.zeros(len(xt), int)]
 
+    return gd, she, df_dev, d_dev, src_dev, xt, d_full, src_full
+
+
+def external_labels(data_dir):
     events = pd.read_csv(data_dir / "aintibody_events.csv")
     assay = pd.read_csv(data_dir / "aintibody_labels.csv")
     ext_meta = events.merge(assay, on="event", validate="1:1").groupby(
@@ -152,7 +146,7 @@ def load_all_cached_data(data_dir: Path, cache_dir: Path):
         cluster=("group_id", "first"),
         family=("family", "first"),
     )
-    return gd, she, df_dev, d_dev, src_dev, xt, d_full, src_full, ext_meta
+    return ext_meta
 
 
 def ridge_49(d, src, tr, te, groups, arm="equal"):
@@ -262,71 +256,6 @@ def train_local_head(d, src, tr, te, groups, seeds):
     return np.asarray(preds)
 
 
-def biophys_vector(vh: str, vl: str) -> np.ndarray:
-    vh, vl = str(vh).strip().upper(), str(vl).strip().upper()
-    fv = vh + vl
-    feats = []
-    for s in (vh, vl, fv):
-        L = max(len(s), 1)
-        gravy = sum(KD.get(c, 0.0) for c in s) / L
-        ww = sum(WW.get(c, 0.0) for c in s) / L
-        arom = sum(c in "FWY" for c in s) / L
-        hyd = sum(c in "AVILMFWY" for c in s) / L
-        pos = sum(c in "KR" for c in s)
-        neg = sum(c in "DE" for c in s)
-        his = sum(c == "H" for c in s)
-        net_q = pos + 0.1 * his - neg
-        feats.extend([L, gravy, ww, arom, hyd, pos / L, neg / L, net_q, net_q / L])
-    q_vh = sum(c in "KR" for c in vh) + 0.1 * sum(c == "H" for c in vh) - sum(c in "DE" for c in vh)
-    q_vl = sum(c in "KR" for c in vl) + 0.1 * sum(c == "H" for c in vl) - sum(c in "DE" for c in vl)
-    feats.extend([abs(q_vh - q_vl), q_vh * q_vl, len(vh) / max(len(vl), 1)])
-    return np.asarray(feats, dtype=np.float32)
-
-
-def fit_ridge_public(X_tr, y_tr, src_tr, grp_tr, X_te):
-    def solve(ix, va, alphas):
-        ys = np.empty(len(ix), float)
-        mu0, sd0 = 0.0, 1.0
-        for s in np.unique(src_tr[ix]):
-            m_s = src_tr[ix] == s
-            mu = y_tr[ix][m_s].mean()
-            sd = max(y_tr[ix][m_s].std(), 1e-6)
-            ys[m_s] = (y_tr[ix][m_s] - mu) / sd
-            if s == 0:
-                mu0, sd0 = mu, sd
-        sc = StandardScaler().fit(X_tr[ix])
-        Z_ix = sc.transform(X_tr[ix])
-        Z_va = sc.transform(X_tr[va]) if va is not None else sc.transform(X_te)
-        a, c = np.unique(src_tr[ix], return_counts=True)
-        w = np.ones(len(ix))
-        for k, cnt in zip(a, c):
-            w[src_tr[ix] == k] = len(ix) / (len(a) * cnt)
-        if len(alphas) == 1:
-            reg = Ridge(alpha=alphas[0], solver="lsqr").fit(Z_ix, ys, sample_weight=w)
-            return reg.predict(Z_va) * sd0 + mu0
-        y_va_s = np.empty(len(va), float)
-        for s in np.unique(src_tr[va]):
-            m_tr = src_tr[ix] == s
-            mu = y_tr[ix][m_tr].mean()
-            sd = max(y_tr[ix][m_tr].std(), 1e-6)
-            m_va = src_tr[va] == s
-            y_va_s[m_va] = (y_tr[va][m_va] - mu) / sd
-        errs = []
-        for al in alphas:
-            p = Ridge(alpha=al, solver="lsqr").fit(Z_ix, ys, sample_weight=w).predict(Z_va)
-            errs.append(np.mean([np.abs(p - y_va_s)[src_tr[va] == k].mean() for k in np.unique(src_tr[va])]))
-        return errs
-
-    n = len(X_tr)
-    errs = []
-    for k in np.unique(grp_tr):
-        ix = np.flatnonzero(grp_tr != k)
-        va = np.flatnonzero(grp_tr == k)
-        errs.append(solve(ix, va, ALPHA_7))
-    best_a = ALPHA_7[int(np.argmin(np.mean(errs, axis=0)))]
-    return solve(np.arange(n), None, [best_a])
-
-
 def extract_hf_plm(model_name, vhs, vls, paired=False, batch_size=16):
     from transformers import AutoModel, AutoTokenizer
     device = "cuda" if torch.cuda.is_available() else "cpu"
@@ -379,9 +308,11 @@ def run_unified_bootstrap(gdpa_df, gdpa_preds, ext_meta, ext_preds, contrasts_li
             op = np.sum if met in ("hits", "seats") else np.mean
             agg = {m: op([pc[m][met] for pc in pieces], axis=0) for m in models_gd}
             for m, vals in agg.items():
+                if met == "mae" and m.startswith("Rule_"):
+                    continue
                 score_rows.append(dict(eval_set="gdpa1_cv", subset=subset, n=len(sub), model=m, metric=met, **estimate(vals)))
             for a, b in contrasts_list:
-                if a in agg and b in agg:
+                if a in agg and b in agg and not (met == "mae" and (a.startswith("Rule_") or b.startswith("Rule_"))):
                     contrast_rows.append(dict(eval_set="gdpa1_cv", subset=subset, contrast=f"{a} - {b}", metric=met, **estimate(agg[a] - agg[b])))
 
     models_ex = sorted(ext_preds.keys())
@@ -399,10 +330,27 @@ def run_unified_bootstrap(gdpa_df, gdpa_preds, ext_meta, ext_preds, contrasts_li
             for m, vals in agg.items():
                 score_rows.append(dict(eval_set="external", subset=subset, n=len(frame), model=m, metric=met, **estimate(vals)))
             for a, b in contrasts_list:
-                if a in agg and b in agg:
+                if a in agg and b in agg and not (met == "mae" and (a.startswith("Rule_") or b.startswith("Rule_"))):
                     contrast_rows.append(dict(eval_set="external", subset=subset, contrast=f"{a} - {b}", metric=met, **estimate(agg[a] - agg[b])))
 
     return pd.DataFrame(score_rows), pd.DataFrame(contrast_rows)
+
+
+def export_for_analysis(folder, cv, ext, meta):
+    mapping = {"BandedRidge":"A", "DualViewNet":"B2", "HybridBlend":"B", "HybridLocal":"C"}
+    oof, scored = [], []
+    for n in (0, 310):
+        for long, short in mapping.items():
+            key = f"D{n}_{long}"
+            oof.append(cv[key].rename_axis("sample_id").reset_index(name="pred").assign(
+                arm="equal", rep=0, n=n, model=short))
+            scored.append(meta.assign(pred=meta.sample_id.map(ext[key]), model=f"D{n}_{short}"))
+    scored.append(meta.assign(pred=meta.sample_id.map(ext["D310_HybridCalib"]), model="M6"))
+    for name, blocks in [("gdpa1_oof", oof), ("aintibody_scored", scored)]:
+        table = pd.concat(blocks, ignore_index=True)
+        if not np.isfinite(table.pred).all():
+            raise ValueError(f"Unmatched or invalid predictions in {name}")
+        atomic_csv(folder / (name + ".csv"), table)
 
 
 def main():
@@ -412,12 +360,15 @@ def main():
     CKPT = OUT / "ckpt"
     BOOT_REPS = args.boot_reps
     OUT.mkdir(parents=True, exist_ok=True)
-    CKPT.mkdir(parents=True, exist_ok=True)
+    files = list((REPO_ROOT/"src").rglob("*.py")) + list(args.cache_dir.rglob("*"))
+    files += [f for f in args.data_dir.glob("*.csv") if f.name != "aintibody_labels.csv"]
+    guard(CKPT, dict(files=fingerprint(files), seeds=SEEDS_20, reps=BOOT_REPS,
+                     torch=str(torch.__version__), numpy=np.__version__))
 
     t0 = time.time()
     torch.set_num_threads(2)
     import models3 as m
-    gd, she, df_dev, d_dev, src_dev, xt, d_full, src_full, ext_meta = load_all_cached_data(args.data_dir, args.cache_dir)
+    gd, she, df_dev, d_dev, src_dev, xt, d_full, src_full = load_all_cached_data(args.data_dir, args.cache_dir)
     n_dev = len(df_dev)
     ext_idx = np.arange(n_dev, n_dev + len(xt))
     she_idx = np.arange(len(gd), n_dev)
@@ -510,7 +461,8 @@ def main():
 
         m6_net = np.mean([train_dualview(d_full, src_full, tr1, test1, s, task=0, adapt=True)[0] for s in SEEDS_20], axis=0)
         solo_net = np.mean([train_dualview(d_full, src_full, tr1, test1, s, task=0, adapt=False)[0] for s in SEEDS_20], axis=0)
-        rew_net = np.mean([train_dualview(d_full, src_full, tr1, test1, s, task=0, hic_gdpa_share=0.75)[0] for s in SEEDS_20], axis=0)
+        # Keep auxiliary supervision unchanged so this comparison varies source weights only.
+        rew_net = np.mean([train_dualview(d_full, src_full, tr1, test1, s, hic_gdpa_share=0.75)[0] for s in SEEDS_20], axis=0)
 
         tm_valid = tr1[np.isfinite(d_dev["y"][tr1, 1])]
         cat_reg = Ridge(alpha=1.0).fit(d_dev["meta"][tm_valid], d_dev["y"][tm_valid, 1])
@@ -637,39 +589,10 @@ def main():
     atomic_csv(OUT / "unified_m7_params.csv", pd.DataFrame(m7_log))
 
     # ==================== 3. 50-PERM ABL-PERMUTE (CHECKPOINTED INCREMENTALLY!) ====================
-    ck_perm = CKPT / "perms_progress.csv"
-    done_perms = pd.read_csv(ck_perm) if ck_perm.exists() else pd.DataFrame(columns=["perm_id", "blend_rho"])
-    done_pids = set(done_perms["perm_id"].astype(int).tolist())
-    perm_rows = done_perms.to_dict("records")
-    for pid in range(N_PERMS):
-        if pid in done_pids:
-            continue
-        rng_p = np.random.default_rng(90000 + pid)
-        fold_bl = []
-        for f in range(5):
-            _, tr1, te1, _ = next(v for v in m.subsets(df_dev, src_dev, f, 0) if v[0] == 310)
-            ids_te = df_dev.sample_id.values[te1]
-            a1 = gdpa_preds["D310_BandedRidge"].loc[ids_te].values
-            y_tm = d_dev["y"][tr1, 1].copy()
-            keys = [tuple(row.tolist()) for row in d_dev["meta"][tr1]]
-            for grp_k in set(keys):
-                ix_g = [i for i, k in enumerate(keys) if k == grp_k and np.isfinite(y_tm[i])]
-                if len(ix_g) > 1:
-                    y_tm[ix_g] = rng_p.permutation(y_tm[ix_g])
-            ok_tm = np.isfinite(y_tm)
-            y_tm_std = np.full(len(tr1), np.nan, dtype=np.float32)
-            y_tm_std[ok_tm] = (y_tm[ok_tm] - y_tm[ok_tm].mean()) / max(y_tm[ok_tm].std(), 1e-6)
-            p_net = np.mean([train_dualview(d_dev, src_dev, tr1, te1, s, y_tm_override=y_tm_std)[0] for s in SEEDS_20[:5]], axis=0)
-            y_te = df_dev.hic.values[te1]
-            ok = np.isfinite(y_te)
-            fold_bl.append(spearmanr(y_te[ok], 0.5 * (a1[ok] + p_net[ok])).statistic)
-        perm_rows.append(dict(perm_id=pid, blend_rho=float(np.mean(fold_bl))))
-        if (pid + 1) % 5 == 0 or pid == N_PERMS - 1:
-            atomic_csv(ck_perm, pd.DataFrame(perm_rows))
-            print(f"[PERM] {len(perm_rows)}/{N_PERMS} done & checkpointed", flush=True)
-    atomic_csv(OUT / "unified_50perms.csv", pd.DataFrame(perm_rows).sort_values("perm_id"))
+    null = permutation_test(df_dev, d_dev, src_dev, gdpa_preds["D310_BandedRidge"],
+                            SEEDS_20, N_PERMS, CKPT, train_dualview)
+    atomic_csv(OUT / "unified_50perms.csv", null)
 
-    # ==================== 4. 20-REP SCALING CURVE (CHECKPOINTED INCREMENTALLY!) ====================
     ck_curve = CKPT / "curve_progress.csv"
     done_curve = pd.read_csv(ck_curve) if ck_curve.exists() else pd.DataFrame(columns=["rep", "dose", "ridge_rho", "net_rho", "blend_rho"])
     done_reps = set(done_curve.groupby("rep").filter(lambda g: len(g) == 3)["rep"].astype(int).tolist())
@@ -746,9 +669,7 @@ def main():
         gdpa_preds[nm] = pd.Series(X_bp[idx_gd, col_ix], index=gd["sample_id"].values)
         ext_fold_preds[nm] = [X_bp[idx_xt, col_ix]]
 
-    vec = CountVectorizer(analyzer="char", ngram_range=(3, 3), max_features=2000)
-    X_km = vec.fit_transform([f"{h}*{l}" for h, l in zip(all_vh, all_vl)]).toarray().astype(np.float32)
-    X_bp_km = np.hstack([X_bp, X_km])
+    words = np.array([f"{h}*{l}" for h, l in zip(all_vh, all_vl)])
 
     seq_gd = d_dev["seq"][:n_gd, :2, :].reshape(n_gd, -1)
     seq_s310 = d_dev["seq"][n_gd:][she["near"].values == 0, :2, :].reshape(n_s310, -1)
@@ -767,16 +688,10 @@ def main():
         atomic_npz(ck_plm, esm2=X_esm2, igbert=X_igbert)
         print("[PLM] Embeddings cached to disk", flush=True)
 
-    rng_s = np.random.default_rng(260214)
-    she_cl = she310["cluster"].values
-    cl_u = rng_s.permutation(np.unique(she_cl))
-    cl_map = {c: i % 4 for i, c in enumerate(cl_u)}
-    she_base_grp = np.array([cl_map[c] for c in she_cl])
-
     feat_sets = {
         "BioPhys_Ridge": X_bp,
-        "Kmer_Ridge": X_km,
-        "BioPhys_Kmer_Ridge": X_bp_km,
+        "Kmer_Ridge": np.empty((len(words), 0)),
+        "BioPhys_Kmer_Ridge": X_bp,
         "AbLang2_SeqOnly": X_ablang,
         "IgBert": X_igbert,
         "ESM2_650M": X_esm2,
@@ -796,8 +711,10 @@ def main():
                     tr_ix = np.r_[tr_gd, idx_s310]
                     y_tr = np.r_[gd["hic"].values[tr_gd], she310["hic"].values]
                     src_tr = np.r_[np.zeros(len(tr_gd), int), np.ones(n_s310, int)]
-                    grp_tr = np.r_[gd["fold"].values[tr_gd], [other_folds[g] for g in she_base_grp]]
-                p_all = fit_ridge_public(X_all[tr_ix], y_tr, src_tr, grp_tr, X_all[np.r_[te_gd, idx_xt]])
+                    grp_tr = np.r_[gd["fold"].values[tr_gd], groups_for_fold(she310["cluster"].to_numpy(), f)]
+                test_ix = np.r_[te_gd, idx_xt]
+                km = (words[tr_ix], words[test_ix]) if "Kmer" in fname else ()
+                p_all, _ = nested_ridge(X_all[tr_ix], y_tr, src_tr, grp_tr, X_all[test_ix], *km)
                 gdpa_preds[nm].loc[gd["sample_id"].values[te_gd]] = p_all[:len(te_gd)]
                 ext_fold_preds[nm].append(p_all[len(te_gd):])
 
@@ -820,6 +737,11 @@ def main():
 
     ext_preds = {nm: pd.Series(np.mean(arrs, axis=0), index=xt["sample_id"].values)
                  for nm, arrs in ext_fold_preds.items()}
+
+    # Freeze external predictions before opening the external assay table.
+    atomic_csv(OUT / "aintibody_predictions.csv", pd.DataFrame(ext_preds).rename_axis("sample_id").reset_index())
+    ext_meta = external_labels(args.data_dir)
+    export_for_analysis(OUT, gdpa_preds, ext_preds, ext_meta)
 
     # ==================== 7. SHEHATA BLIND EXTERNAL (n=328) ====================
     she_preds = {nm: np.mean(arrs, axis=0) for nm, arrs in she_fold_preds.items()}
@@ -949,7 +871,7 @@ def main():
         n_top25=len(hd), threshold=q75,
         rerr_Ridge=hd["rerr_Ridge"].mean(), rerr_Blend=hd["rerr_Blend"].mean(), rerr_Net=hd["rerr_Net"].mean(),
         frac_Ridge_beats_Net=(hd["rerr_Ridge"] < hd["rerr_Net"]).mean(),
-        rho_disagree_net_err=dis_res.statistic, p_disagree_net_err=dis_res.pvalue,
+        rho_disagree_net_err=dis_res.statistic, n_correlation=len(ub), p_spearman_unadjusted=dis_res.pvalue,
     )]))
 
     print(f"\n=== ALL UNIFIED EVALUATIONS COMPLETE IN {(time.time()-t0)/60:.1f} MIN ===", flush=True)
